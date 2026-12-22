@@ -1,0 +1,23 @@
+
+
+/Users/trevorschoen/Workspaces/volumio/src/volumio-phishin to /data/plugins/music_service/volumio-phishin
+
+
+scp -r /Users/trevorschoen/Workspaces/volumio/src/volumio-phishin volumio@volumio.local:/data/plugins/music_service/
+
+scp -r /Users/trevorschoen/Workspaces/volumio/src/volumio-internetarchive volumio@volumio.local:/data/plugins/music_service/
+
+cd /data/plugins/music_service/volumio-internetarchive
+
+volumio plugin install
+
+rm -rf /data/plugins/music_service/volumio-internetarchive
+
+
+open http://volumio.local/browse in your browser.
+
+click the internet archive icon
+
+this is the volumio music plugin that I created in src/volumio-internetarchive
+
+this works for the most part

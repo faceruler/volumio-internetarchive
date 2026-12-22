@@ -33,14 +33,15 @@ function fakeContext() {
 
 var Controller = require('../index.js');
 var plugin = new Controller(fakeContext());
+var configValues = {};
 plugin.config = {
   get: function(k, d) {
     if (k === 'collections') return 'aadamjacobs, etree';
     if (k === 'resultsLimit') return 100;
     if (k === 'artistIndexThreshold') return 4000;
-    return d;
+    return Object.prototype.hasOwnProperty.call(configValues, k) ? configValues[k] : d;
   },
-  set: function() {},
+  set: function(k, value) { configValues[k] = value; },
   loadFile: function() {}
 };
 plugin.serviceName = 'volumio-internetarchive';
@@ -204,12 +205,18 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
   };
   plugin.explodeUri = function() {
     return libQ.resolve([
-      { uri: 'https://archive.org/download/testid/01.mp3' },
-      { uri: 'https://archive.org/download/testid/02.flac' }
+      { uri: 'https://archive.org/download/testid/01.mp3', trackType: 'mp3' },
+      { uri: 'https://archive.org/download/testid/02.flac', trackType: 'mp3' }
     ]);
   };
 
-  return plugin.clearAddPlayTrack({ uri: 'internetarchive/c/etree/source/testid' }).then(function() {
+  var playedSource = {
+    uri: 'internetarchive/c/etree/source/testid',
+    artist: 'Test Band',
+    album: 'Feb 3, 1995  •  Some Venue, Town',
+    title: 'MP3 1'
+  };
+  return plugin.clearAddPlayTrack(playedSource).then(function() {
     check(playbackCommands.join('|') === [
       'stop',
       'clear',
@@ -219,6 +226,13 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
     ].join('|'), 'play queues every expanded track using direct download URLs');
     check(clientMpd.listeners('system-player').indexOf(unrelatedListener) !== -1,
       'playback preserves MPD listeners owned by other consumers');
+    var recentPlayed = plugin.config.get('recentPlayed', []);
+    check(recentPlayed.length === 1 &&
+      recentPlayed[0].uri === 'internetarchive/c/etree/fmt/testid/mp3',
+      'successful playback persists a browseable recent show');
+    check(recentPlayed[0] && recentPlayed[0].title ===
+      'Test Band — Feb 3, 1995  •  Some Venue, Town',
+      'recent show label includes artist and show details');
 
     playbackCommands.length = 0;
     return plugin.prefetch({ uri: 'internetarchive/c/etree/track/testid/01.mp3' });
@@ -228,6 +242,14 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
     'add "https://archive.org/download/testid/01.mp3"',
     'consume 1'
   ].join('|'), 'prefetch expands a browse URI before adding it to MPD');
+  return plugin.listCollections();
+}).then(function(resp) {
+  check(resp.navigation.lists.length === 2 &&
+    resp.navigation.lists[0].title === 'Recently Played',
+    'root shows recently played above collections');
+  check(resp.navigation.lists[0].items[0] &&
+    resp.navigation.lists[0].items[0].uri === 'internetarchive/c/etree/fmt/testid/mp3',
+    'recent show opens its track list in the played format');
 }).then(function() {
   if (fails) {
     console.log('\n' + fails + ' failure(s)');

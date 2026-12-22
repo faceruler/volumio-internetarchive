@@ -10,5 +10,9 @@
   "artistIndexThreshold": {
     "type": "number",
     "value": 4000
+  },
+  "recentPlayed": {
+    "type": "array",
+    "value": []
   }
 }

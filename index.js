@@ -18,6 +18,7 @@ var SERVICE_NAME = 'volumio-internetarchive';
 // before the artist list, instead of trying to load every creator at once
 // (etree has 60k+ creators; a single scrape page would silently truncate).
 var DEFAULT_INDEX_THRESHOLD = 4000;
+var RECENTLY_PLAYED_LIMIT = 15;
 
 // Default set of collections seeded into config on first run.
 var DEFAULT_COLLECTIONS = 'aadamjacobs, pearljambootlegs, NYCTaper, taperssection, etree';
@@ -311,23 +312,45 @@ ControllerInternetArchive.prototype.listCollections = function() {
 
   var response = {
     "navigation": {
-      "lists": [
-        {
-          "availableListViews": ["list", "grid"],
-          "items": []
-        }
-      ],
+      "lists": [],
       "prev": {
         "uri": self.getPrevUri()
       }
     }
   };
 
+  var recentPlayed = self.getRecentlyPlayed();
+  if (recentPlayed.length > 0) {
+    response.navigation.lists.push({
+      "type": "title",
+      "title": self.getI18nString('RECENTLY_PLAYED'),
+      "availableListViews": ["list"],
+      "items": recentPlayed.map(function(show) {
+        return {
+          "service": self.serviceName,
+          "type": "item-no-menu",
+          "title": show.title,
+          "artist": show.artist,
+          "album": show.album,
+          "albumart": show.albumart,
+          "icon": "fa fa-history",
+          "uri": show.uri
+        };
+      })
+    });
+  }
+
+  var collectionsList = {
+    "availableListViews": ["list", "grid"],
+    "items": []
+  };
+  response.navigation.lists.push(collectionsList);
+
   if (collections.length === 0) {
     self.commandRouter.pushToastMessage('info',
       self.getI18nString('PLUGIN_NAME'),
       self.getI18nString('NO_COLLECTIONS'));
-    response.navigation.lists[0].items.push({
+    collectionsList.items.push({
       "type": "title",
       "title": self.getI18nString('NO_COLLECTIONS'),
       "availableListViews": ["list"],
@@ -338,7 +361,7 @@ ControllerInternetArchive.prototype.listCollections = function() {
 
   for (var i = 0; i < collections.length; i++) {
     var col = collections[i];
-    response.navigation.lists[0].items.push({
+    collectionsList.items.push({
       "service": self.serviceName,
       "type": "item-no-menu",
       "title": col,
@@ -350,6 +373,54 @@ ControllerInternetArchive.prototype.listCollections = function() {
 
   return libQ.resolve(response);
 }
+
+ControllerInternetArchive.prototype.getRecentlyPlayed = function() {
+  var recentPlayed = this.config.get('recentPlayed', []);
+  if (!Array.isArray(recentPlayed)) return [];
+  return recentPlayed.filter(function(show) {
+    return show && typeof show.uri === 'string' && typeof show.title === 'string';
+  });
+};
+
+ControllerInternetArchive.prototype.rememberPlayedTrack = function(sourceTrack, playableTrack) {
+  var uri = sourceTrack.uri || '';
+  if (uri.indexOf(BASE_URI + '/c/') !== 0) return;
+
+  var parts = uri.split('/');
+  var col;
+  var type;
+  var identifier;
+  try {
+    col = decodeURIComponent(parts[2]);
+    type = parts[3];
+    identifier = parts[4];
+  } catch (err) {
+    this.logger.error('Unable to save recently played item from URI: ' + uri);
+    return;
+  }
+
+  if (!col || !identifier || ['source', 'fmt', 'track'].indexOf(type) === -1) return;
+
+  var format = type === 'fmt' ? parts[5] : playableTrack.trackType;
+  if (!FORMATS[format]) return;
+
+  var showTitle = sourceTrack.artist && sourceTrack.album ?
+    sourceTrack.artist + ' — ' + sourceTrack.album :
+    sourceTrack.title || sourceTrack.album || identifier;
+  var recentShow = {
+    uri: this.colUri(col) + '/fmt/' + encodeURIComponent(identifier) + '/' + format,
+    title: showTitle,
+    artist: sourceTrack.artist || '',
+    album: sourceTrack.album || '',
+    albumart: sourceTrack.albumart || '/albumart?sourceicon=music_service/' + SERVICE_NAME + '/icon.png',
+    playedAt: Date.now()
+  };
+  var recentPlayed = this.getRecentlyPlayed().filter(function(show) {
+    return show && show.uri !== recentShow.uri;
+  });
+  recentPlayed.unshift(recentShow);
+  this.config.set('recentPlayed', recentPlayed.slice(0, RECENTLY_PLAYED_LIMIT));
+};
 
 // Get a collection's total item count (numFound), cached. Returns a promise.
 ControllerInternetArchive.prototype.getCollectionSize = function(col) {
@@ -1309,7 +1380,7 @@ ControllerInternetArchive.prototype.clearAddPlayTrack = function(track) {
       self.logger.error('No tracks returned for playback');
       throw new Error('No playable track found');
     }
-    return self.clearAddPlayTracks(tracks);
+    return self.clearAddPlayTracks(tracks, track);
   });
 };
 
@@ -1323,10 +1394,10 @@ ControllerInternetArchive.prototype.resolvePlayableTracks = function(track) {
 };
 
 ControllerInternetArchive.prototype.clearAddPlayTrackDirect = function(track) {
-  return this.clearAddPlayTracks([track]);
+  return this.clearAddPlayTracks([track], track);
 };
 
-ControllerInternetArchive.prototype.clearAddPlayTracks = function(tracks) {
+ControllerInternetArchive.prototype.clearAddPlayTracks = function(tracks, sourceTrack) {
   var self = this;
 
   var phListenerCallback = () => {
@@ -1367,6 +1438,7 @@ ControllerInternetArchive.prototype.clearAddPlayTracks = function(tracks) {
 
       return self.mpdPlugin.sendMpdCommand('play', [])
         .then(function() {
+          self.rememberPlayedTrack(sourceTrack, tracks[0]);
           return self.mpdPlugin.getState()
             .then(function(state) {
               return self.pushState(state);
