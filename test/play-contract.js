@@ -3,7 +3,7 @@
 // Regression: play contract vs the working LMA plugin.
 // 1. MPD URLs must be archive.org/download (not a pinned datanode).
 // 2. Intermediate browse rows must be item-no-menu so Play is not offered.
-// 3. Exploding a recording with no chosen format must prefer MP3.
+// 3. Exploding a recording with no chosen format must prefer FLAC.
 
 var assert = require('assert');
 var EventEmitter = require('events');
@@ -150,7 +150,7 @@ plugin.listSources('etree', 'internetarchive/c/etree/show/Grateful%20Dead/197705
     'source items stay folder so they can be exploded');
 });
 
-// --- 3. default explode format prefers MP3 ---
+// --- 3. default explode format prefers FLAC ---
 var meta = {
   metadata: {
     creator: 'Test Band',
@@ -171,10 +171,10 @@ var meta = {
 stubQuery(JSON.stringify(meta));
 plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
   check(Array.isArray(items) && items.length === 1, 'default explode returns one track per song');
-  check(items[0] && items[0].trackType === 'mp3',
-    'default explode prefers MP3 (got ' + (items[0] && items[0].trackType) + ')');
-  check(items[0] && /t01\.mp3$/.test(items[0].uri),
-    'default explode URI is the mp3 file (got ' + (items[0] && items[0].uri) + ')');
+  check(items[0] && items[0].trackType === 'flac',
+    'default explode prefers FLAC (got ' + (items[0] && items[0].trackType) + ')');
+  check(items[0] && /t01\.flac$/.test(items[0].uri),
+    'default explode URI is the FLAC file (got ' + (items[0] && items[0].uri) + ')');
   check(items[0] && items[0].uri.indexOf('archive.org/download/') !== -1,
     'exploded play URI is /download/ not a datanode');
   check(items[0] && items[0].uri.indexOf('ia800503') === -1,
@@ -186,6 +186,11 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
 }).then(function(items) {
   check(items[0] && items[0].trackType === 'flac',
     'explicit flac format still returns FLAC');
+  return plugin.listFormats('aadamjacobs', 'internetarchive/c/aadamjacobs/source/testid');
+}).then(function(resp) {
+  var items = resp.navigation.lists[0].items;
+  check(items.length === 1 && items[0].trackType === 'flac',
+    'source browse skips format picker and opens FLAC tracks');
 }).then(function() {
   // Playback expands complete recordings and adds every direct URL to MPD.
   playbackCommands = [];
@@ -205,8 +210,8 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
   };
   plugin.explodeUri = function() {
     return libQ.resolve([
-      { uri: 'https://archive.org/download/testid/01.mp3', trackType: 'mp3' },
-      { uri: 'https://archive.org/download/testid/02.flac', trackType: 'mp3' }
+      { uri: 'https://archive.org/download/testid/01.flac', trackType: 'flac' },
+      { uri: 'https://archive.org/download/testid/02.flac', trackType: 'flac' }
     ]);
   };
 
@@ -220,7 +225,7 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
     check(playbackCommands.join('|') === [
       'stop',
       'clear',
-      'add "https://archive.org/download/testid/01.mp3"',
+      'add "https://archive.org/download/testid/01.flac"',
       'add "https://archive.org/download/testid/02.flac"',
       'play'
     ].join('|'), 'play queues every expanded track using direct download URLs');
@@ -228,18 +233,18 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
       'playback preserves MPD listeners owned by other consumers');
     var recentPlayed = plugin.config.get('recentPlayed', []);
     check(recentPlayed.length === 1 &&
-      recentPlayed[0].uri === 'internetarchive/c/etree/fmt/testid/mp3',
+      recentPlayed[0].uri === 'internetarchive/c/etree/fmt/testid/flac',
       'successful playback persists a browseable recent show');
     check(recentPlayed[0] && recentPlayed[0].title ===
       'Test Band — Feb 3, 1995  •  Some Venue, Town',
       'recent show label includes artist and show details');
 
     playbackCommands.length = 0;
-    return plugin.prefetch({ uri: 'internetarchive/c/etree/track/testid/01.mp3' });
+    return plugin.prefetch({ uri: 'internetarchive/c/etree/track/testid/01.flac' });
   });
 }).then(function() {
   check(playbackCommands.join('|') === [
-    'add "https://archive.org/download/testid/01.mp3"',
+    'add "https://archive.org/download/testid/01.flac"',
     'consume 1'
   ].join('|'), 'prefetch expands a browse URI before adding it to MPD');
   return plugin.listCollections();
@@ -251,7 +256,7 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
   check(collectionsList.items[0].title === 'Phish' && recentList,
     'root shows featured artists before collections and recently played');
   check(recentList && recentList.items[0] &&
-    recentList.items[0].uri === 'internetarchive/c/etree/fmt/testid/mp3',
+    recentList.items[0].uri === 'internetarchive/c/etree/fmt/testid/flac',
     'recent show opens its track list in the played format');
 }).then(function() {
   if (fails) {

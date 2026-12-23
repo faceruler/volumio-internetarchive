@@ -9,6 +9,7 @@ var iaApiBaseUrl = 'https://archive.org/advancedsearch.php?';
 var iaScrapeBaseUrl = 'https://archive.org/services/search/v1/scrape?';
 var iaMetadataBaseUrl = 'https://archive.org/metadata/';
 var iaDownloadBaseUrl = 'https://archive.org/download/';
+var phishRatingsUrl = 'https://phish.net/music/ratings';
 
 // Base browse URI / service identifier for this plugin.
 var BASE_URI = 'internetarchive';
@@ -19,15 +20,100 @@ var SERVICE_NAME = 'volumio-internetarchive';
 // (etree has 60k+ creators; a single scrape page would silently truncate).
 var DEFAULT_INDEX_THRESHOLD = 4000;
 var RECENTLY_PLAYED_LIMIT = 15;
+var DISCOVERY_TTL_MS = 6 * 60 * 60 * 1000;
 
 // Default set of collections seeded into config on first run.
 var DEFAULT_COLLECTIONS = 'aadamjacobs, pearljambootlegs, NYCTaper, taperssection, etree';
 var DEFAULT_FEATURED_ARTISTS =
-  'taperssection | Phish; etree | King Gizzard & The Lizard Wizard';
+  'taperssection | Phish; etree | King Gizzard & The Lizard Wizard; ' +
+  'etree | Grateful Dead; etree | Goose; etree | Billy Strings';
 
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-// Playable audio formats, in the order the format menu lists them. Each maps a
+var US_REGIONS = [
+  { key: 'northeast', name: 'Northeast', states: ['CT', 'ME', 'MA', 'NH', 'RI', 'VT', 'NJ', 'NY', 'PA'] },
+  { key: 'midwest', name: 'Midwest', states: ['IL', 'IN', 'MI', 'OH', 'WI', 'IA', 'KS', 'MN', 'MO', 'NE', 'ND', 'SD'] },
+  { key: 'south', name: 'South', states: ['DE', 'MD', 'DC', 'VA', 'WV', 'NC', 'SC', 'GA', 'FL', 'KY', 'TN', 'MS', 'AL', 'OK', 'TX', 'AR', 'LA'] },
+  { key: 'west', name: 'West', states: ['AK', 'AZ', 'CA', 'CO', 'HI', 'ID', 'MT', 'NV', 'NM', 'OR', 'UT', 'WA', 'WY'] }
+];
+
+var US_STATE_NAMES = {
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California',
+  CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia',
+  FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois',
+  IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana',
+  ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan',
+  MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana',
+  NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey',
+  NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota',
+  OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania',
+  RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee',
+  TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington',
+  WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming'
+};
+
+var LEGENDARY_VENUES = [
+  { name: 'Madison Square Garden', terms: ['Madison Square Garden'] },
+  { name: 'Red Rocks Amphitheatre', terms: ['Red Rocks Amphitheatre', 'Red Rocks'] },
+  { name: 'Alpine Valley Music Theatre', terms: ['Alpine Valley Music Theatre', 'Alpine Valley'] },
+  { name: 'Fillmore East', terms: ['Fillmore East'] },
+  { name: 'Fox Theatre', terms: ['Fox Theatre', 'Fox Theater'] }
+];
+
+var TOP_RATED_GRATEFUL_DEAD = [
+  { showDate: '1972-08-27', venue: 'Old Renaissance Faire Grounds, Veneta, OR', ratingLabel: '96.2' },
+  { showDate: '1977-05-08', venue: 'Barton Hall, Cornell Univ., Ithaca, NY', ratingLabel: '82.8' },
+  { showDate: '1990-03-29', venue: 'Nassau Coliseum, Uniondale, NY', ratingLabel: '68.5' },
+  { showDate: '1970-05-02', venue: 'Harpur College, Binghamton, NY', ratingLabel: '64.4' },
+  { showDate: '1978-07-08', venue: 'Red Rocks Amphitheatre, Morrison, CO', ratingLabel: '63.8' },
+  { showDate: '1977-05-09', venue: 'Buffalo Memorial Auditorium, Buffalo, NY', ratingLabel: '63.6' },
+  { showDate: '1970-02-13', venue: 'Fillmore East, New York, NY', ratingLabel: '59.8' },
+  { showDate: '1978-12-31', venue: 'Winterland Arena, San Francisco, CA', ratingLabel: '56.8' },
+  { showDate: '1989-10-09', venue: 'Hampton Coliseum, Hampton, VA', ratingLabel: '53.0' },
+  { showDate: '1971-02-18', venue: 'Capitol Theatre, Port Chester, NY', ratingLabel: '47.9' },
+  { showDate: '1977-02-26', venue: 'Swing Auditorium, San Bernardino, CA', ratingLabel: '47.6' },
+  { showDate: '1969-02-28', venue: 'Fillmore West, San Francisco, CA', ratingLabel: '44.9' },
+  { showDate: '1968-02-14', venue: 'Carousel Ballroom, San Francisco, CA', ratingLabel: '42.8' },
+  { showDate: '1969-03-01', venue: 'Fillmore West, San Francisco, CA', ratingLabel: '41.6' },
+  { showDate: '1974-06-28', venue: 'Boston Garden, Boston, MA', ratingLabel: '40.5' },
+  { showDate: '1977-09-03', venue: 'Raceway Park, Englishtown, NJ', ratingLabel: '39.5' },
+  { showDate: '1972-05-26', venue: 'Lyceum Theatre, London, England', ratingLabel: '38.5' },
+  { showDate: '1975-08-13', venue: 'Great American Music Hall, San Francisco, CA', ratingLabel: '37.5' },
+  { showDate: '1974-06-18', venue: 'Freedom Hall, Louisville, KY', ratingLabel: '37.2' },
+  { showDate: '1974-02-24', venue: 'Winterland Arena, San Francisco, CA', ratingLabel: '36.9' },
+  { showDate: '1971-04-29', venue: 'Fillmore East, New York, NY', ratingLabel: '36.7' },
+  { showDate: '1989-10-16', venue: 'Brendan Byrne Arena, East Rutherford, NJ', ratingLabel: '35.8' },
+  { showDate: '1977-05-22', venue: 'Sportatorium, Hollywood, FL', ratingLabel: '35.8' },
+  { showDate: '1984-07-13', venue: 'Greek Theatre, Berkeley, CA', ratingLabel: '35.0' },
+  { showDate: '1987-09-18', venue: 'Madison Square Garden, New York, NY', ratingLabel: '34.6' },
+  { showDate: '1974-05-19', venue: 'Portland Memorial Coliseum, Portland, OR', ratingLabel: '33.2' },
+  { showDate: '1990-03-24', venue: 'Knickerbocker Arena, Albany, NY', ratingLabel: '32.9' },
+  { showDate: '1974-10-19', venue: 'Winterland Arena, San Francisco, CA', ratingLabel: '32.2' },
+  { showDate: '1973-06-10', venue: 'RFK Stadium, Washington, D.C.', ratingLabel: '32.0' },
+  { showDate: '1973-11-17', venue: 'Pauley Pavilion, UCLA, Los Angeles, CA', ratingLabel: '32.0' },
+  { showDate: '1978-01-22', venue: 'McArthur Court (U of Oregon), Eugene, OR', ratingLabel: '31.8' },
+  { showDate: '1971-08-06', venue: 'Hollywood Palladium, Hollywood, CA', ratingLabel: '31.7' },
+  { showDate: '1973-11-11', venue: 'Winterland Arena, San Francisco, CA', ratingLabel: '30.8' },
+  { showDate: '1977-05-19', venue: 'Fox Theater, Atlanta, GA', ratingLabel: '30.1' },
+  { showDate: '1973-02-09', venue: 'Maples Pavilion, Stanford, CA', ratingLabel: '29.9' },
+  { showDate: '1971-04-28', venue: 'Fillmore East, New York, NY', ratingLabel: '29.9' },
+  { showDate: '1990-09-20', venue: 'Madison Square Garden, New York, NY', ratingLabel: '29.8' },
+  { showDate: '1977-05-07', venue: 'Boston Garden, Boston, MA', ratingLabel: '29.6' },
+  { showDate: '1982-10-10', venue: 'Frost Amphitheatre, Stanford, CA', ratingLabel: '29.5' },
+  { showDate: '1967-03-18', venue: 'Winterland, San Francisco, CA', ratingLabel: '28.9' },
+  { showDate: '1974-06-26', venue: 'Providence Civic Center, Providence, RI', ratingLabel: '28.4' },
+  { showDate: '1977-06-09', venue: 'Winterland Arena, San Francisco, CA', ratingLabel: '28.0' },
+  { showDate: '1987-12-31', venue: 'Oakland Coliseum Arena, Oakland, CA', ratingLabel: '28.0' },
+  { showDate: '1989-07-07', venue: 'JFK Stadium, Philadelphia, PA', ratingLabel: '27.9' },
+  { showDate: '1974-06-23', venue: 'Jai-Alai Fronton, Miami, FL', ratingLabel: '27.7' },
+  { showDate: '1967-11-10', venue: 'Shrine Exhibition Hall, Los Angeles, CA', ratingLabel: '27.3' },
+  { showDate: '1991-09-10', venue: 'Madison Square Garden, New York, NY', ratingLabel: '27.2' },
+  { showDate: '1974-08-06', venue: 'Roosevelt Stadium, Jersey City, NJ', ratingLabel: '26.8' },
+  { showDate: '1973-02-15', venue: 'Dane County Coliseum, Madison, WI', ratingLabel: '26.5' },
+  { showDate: '1966-07-16', venue: 'Fillmore Auditorium, San Francisco, CA', ratingLabel: '25.9' }
+];
+
+// Playable audio formats, in preference order. Each maps a
 // format key to the regex that matches archive.org's `format` field, the
 // `trackType` MPD expects, a display label, and (for FLAC) a source filter.
 var FORMATS = {
@@ -52,7 +138,7 @@ function iaCurl(url, maxTime) {
 }
 
 // In-memory TTLs. Artist lists are expensive; item metadata is reused by
-// format menu + explode + each track. Neither is required before play.
+// format selection + explode + each track. Neither is required before play.
 var ARTIST_TTL_MS = 6 * 60 * 60 * 1000;
 var META_TTL_MS = 30 * 60 * 1000;
 
@@ -69,6 +155,7 @@ function ControllerInternetArchive(context) {
   // Cache collection sizes so we don't re-probe numFound on every browse.
   self.sizeCache = {};
   self.artistCache = {};
+  self.discoveryCache = {};
   self.metaCache = {};
   self.metaInflight = {};
 
@@ -164,6 +251,7 @@ ControllerInternetArchive.prototype.getUIConfig = function() {
         uiconf.sections[0].content[1].value = self.config.get('resultsLimit', 100);
         uiconf.sections[0].content[2].value = self.config.get('artistIndexThreshold', DEFAULT_INDEX_THRESHOLD);
         uiconf.sections[0].content[3].value = self.config.get('featuredArtists', DEFAULT_FEATURED_ARTISTS);
+        uiconf.sections[0].content[4].value = self.config.get('homeState', '');
         defer.resolve(uiconf);
       })
       .fail(function() {
@@ -179,11 +267,13 @@ ControllerInternetArchive.prototype.getConfigurationFiles = function() {
 
 ControllerInternetArchive.prototype.saveConfig = function(data) {
   var self = this;
+  var invalidHomeState = false;
 
   if (data.collections !== undefined) {
     self.config.set('collections', data.collections);
     self.sizeCache = {};
     self.artistCache = {};
+    self.discoveryCache = {};
     self.metaCache = {};
     self.metaInflight = {};
   }
@@ -196,8 +286,22 @@ ControllerInternetArchive.prototype.saveConfig = function(data) {
   if (data.featuredArtists !== undefined) {
     self.config.set('featuredArtists', data.featuredArtists);
   }
+  if (data.homeState !== undefined) {
+    var homeState = String(data.homeState || '').trim().toUpperCase();
+    if (homeState && !US_STATE_NAMES[homeState]) {
+      invalidHomeState = true;
+    } else {
+      self.config.set('homeState', homeState);
+      self.discoveryCache = {};
+    }
+  }
 
-  self.commandRouter.pushToastMessage('success', 'Configuration', 'Settings saved successfully');
+  if (invalidHomeState) {
+    self.commandRouter.pushToastMessage('warning', 'Configuration',
+      'Other settings were saved, but Home State must be a valid two-letter US state code.');
+  } else {
+    self.commandRouter.pushToastMessage('success', 'Configuration', 'Settings saved successfully');
+  }
 
   // Best-effort: warn about configured collections that return zero items
   // (usually a case/typo issue — collection ids are case-sensitive).
@@ -253,14 +357,21 @@ ControllerInternetArchive.prototype.addToBrowseSources = function() {
 };
 
 // Browse Handler -------------------------------------------------------------
-// URI scheme (the {collection} id threads through every level):
+// Discovery URI scheme:
+//   internetarchive/on-this-day                         -> same-calendar-day shows
+//   internetarchive/regions                             -> US Census regions
+//   internetarchive/region/{region}                     -> states
+//   internetarchive/geo/{state}/{city}/{venue}          -> regional show hierarchy
+//   internetarchive/legendary-venues                    -> curated venues
+//   internetarchive/venue/{venue}                       -> venue recordings
+// Collection URI scheme:
 //   internetarchive                                        -> configured collections
 //   internetarchive/c/{col}                                -> artists (or A–Z index if large)
 //   internetarchive/c/{col}/letter/{L}                     -> artists starting with L
 //   internetarchive/c/{col}/artist/{creator}               -> years for that artist
 //   internetarchive/c/{col}/year/{creator}/{year}          -> shows (date + venue)
 //   internetarchive/c/{col}/show/{creator}/{yyyymmdd}      -> recordings/sources for a date
-//   internetarchive/c/{col}/source/{identifier}            -> format menu (or tracks if one format)
+//   internetarchive/c/{col}/source/{identifier}            -> preferred format tracks
 //   internetarchive/c/{col}/fmt/{identifier}/{format}      -> tracks of one recording in a format
 //   internetarchive/c/{col}/track/{identifier}/{file}      -> single track (explode target)
 // Creator/collection segments are percent-encoded with iaEncode.
@@ -276,6 +387,50 @@ ControllerInternetArchive.prototype.handleBrowseUri = function(curUri) {
     self.resetHistory();
     self.historyAdd(curUri);
     response = self.listCollections();
+  }
+  else if (curUri === BASE_URI + '/on-this-day') {
+    self.historyAdd(curUri);
+    response = self.listOnThisDay();
+  }
+  else if (curUri === BASE_URI + '/top-rated-phish') {
+    self.historyAdd(curUri);
+    response = self.listTopRatedPhishShows();
+  }
+  else if (curUri === BASE_URI + '/top-rated-grateful-dead') {
+    self.historyAdd(curUri);
+    response = self.listTopRatedGratefulDeadShows();
+  }
+  else if (curUri === BASE_URI + '/regions') {
+    self.historyAdd(curUri);
+    response = self.listRegions();
+  }
+  else if (curUri === BASE_URI + '/favorite-regions') {
+    self.historyAdd(curUri);
+    response = self.listRegions(true);
+  }
+  else if (curUri.startsWith(BASE_URI + '/favorite-region/')) {
+    self.historyAdd(curUri);
+    response = self.listRegionStates(curUri, true);
+  }
+  else if (curUri.startsWith(BASE_URI + '/region/')) {
+    self.historyAdd(curUri);
+    response = self.listRegionStates(curUri);
+  }
+  else if (curUri.startsWith(BASE_URI + '/favorite-geo/')) {
+    self.historyAdd(curUri);
+    response = self.listGeoLocation(curUri, true);
+  }
+  else if (curUri.startsWith(BASE_URI + '/geo/')) {
+    self.historyAdd(curUri);
+    response = self.listGeoLocation(curUri);
+  }
+  else if (curUri === BASE_URI + '/legendary-venues') {
+    self.historyAdd(curUri);
+    response = self.listLegendaryVenues();
+  }
+  else if (curUri.startsWith(BASE_URI + '/venue/')) {
+    self.historyAdd(curUri);
+    response = self.listLegendaryVenueShows(curUri);
   }
   else if (curUri.startsWith(BASE_URI + '/c/')) {
     // Everything past the collection id decides the level.
@@ -356,6 +511,31 @@ ControllerInternetArchive.prototype.listCollections = function() {
     collectionsList.items.push(self.artistFolder(entry.collection, entry.artist));
   });
 
+  collectionsList.items.push(self.discoveryFolder(
+    'Top Rated Phish Shows', 'fa fa-star', BASE_URI + '/top-rated-phish'));
+  collectionsList.items.push(self.discoveryFolder(
+    'Top Rated Grateful Dead Shows',
+    'fa fa-star',
+    BASE_URI + '/top-rated-grateful-dead'));
+  collectionsList.items.push(self.discoveryFolder(
+    'On This Day', 'fa fa-calendar', BASE_URI + '/on-this-day'));
+  collectionsList.items.push(self.discoveryFolder(
+    'Browse by Region', 'fa fa-map-marker', BASE_URI + '/regions'));
+  collectionsList.items.push(self.discoveryFolder(
+    'Favorite Artists by Region',
+    'fa fa-users',
+    BASE_URI + '/favorite-regions'));
+  collectionsList.items.push(self.discoveryFolder(
+    'Legendary Venues', 'fa fa-star', BASE_URI + '/legendary-venues'));
+
+  var homeState = String(self.config.get('homeState', '') || '').trim().toUpperCase();
+  if (US_STATE_NAMES[homeState]) {
+    collectionsList.items.push(self.discoveryFolder(
+      'Nearby Shows (' + homeState + ')',
+      'fa fa-map-marker',
+      BASE_URI + '/geo/' + homeState));
+  }
+
   if (collections.length === 0) {
     self.commandRouter.pushToastMessage('info',
       self.getI18nString('PLUGIN_NAME'),
@@ -383,6 +563,680 @@ ControllerInternetArchive.prototype.listCollections = function() {
 
   return libQ.resolve(response);
 }
+
+ControllerInternetArchive.prototype.discoveryFolder = function(title, icon, uri) {
+  return {
+    "service": this.serviceName,
+    "type": "item-no-menu",
+    "title": title,
+    "icon": icon,
+    "uri": uri
+  };
+};
+
+ControllerInternetArchive.prototype.discoveryResponse = function(title, items) {
+  return {
+    "navigation": {
+      "lists": [{
+        "type": "title",
+        "title": title,
+        "availableListViews": ["list", "grid"],
+        "items": items
+      }],
+      "prev": { "uri": this.getPrevUri() }
+    }
+  };
+};
+
+ControllerInternetArchive.prototype.getDiscoveryCache = function(key) {
+  var entry = this.discoveryCache[key];
+  if (entry && Date.now() - entry.at < DISCOVERY_TTL_MS) return entry.value;
+  return null;
+};
+
+ControllerInternetArchive.prototype.setDiscoveryCache = function(key, value) {
+  this.discoveryCache[key] = { at: Date.now(), value: value };
+};
+
+ControllerInternetArchive.prototype.scrapeArchivePage = function(query, cursor, context) {
+  var self = this;
+  var defer = libQ.defer();
+  var fields = 'identifier,creator,date,venue,coverage,title,collection';
+  var uri = iaScrapeBaseUrl +
+    'q=' + self.iaEncode(query) +
+    '&fields=' + fields +
+    '&count=10000' +
+    (cursor ? '&cursor=' + self.iaEncode(cursor) : '');
+  var reqCommand = iaCurl(uri) +
+    " | /usr/bin/jq -c '{items: .items, cursor: .cursor}';";
+
+  self.runQuery(reqCommand, defer, context, function(resultStr) {
+    var result = JSON.parse(resultStr);
+    if (!result || !Array.isArray(result.items)) {
+      throw new Error('Archive scrape response did not contain result documents');
+    }
+    defer.resolve(result);
+  }, false);
+
+  return defer.promise;
+};
+
+ControllerInternetArchive.prototype.fetchAllSearchDocs = function(query, context) {
+  var self = this;
+  var docs = [];
+  var seenCursors = {};
+
+  function fetchNext(cursor) {
+    return self.scrapeArchivePage(query, cursor, context).then(function(result) {
+      docs = docs.concat(result.items);
+      if (!result.cursor) return docs;
+      if (seenCursors[result.cursor]) {
+        throw new Error('Archive scrape repeated a cursor without advancing');
+      }
+      seenCursors[result.cursor] = true;
+      return fetchNext(result.cursor);
+    });
+  }
+
+  return fetchNext(null);
+};
+
+ControllerInternetArchive.prototype.parsePhishRatings = function(html) {
+  var marker = '"top_rated_shows_data"';
+  var markerIndex = html.indexOf(marker);
+  if (markerIndex === -1) throw new Error('Phish.net ratings data was not found');
+
+  var start = html.indexOf('[', markerIndex + marker.length);
+  if (start === -1) throw new Error('Phish.net ratings data was malformed');
+
+  var depth = 0;
+  var inString = false;
+  var escaped = false;
+  var end = -1;
+  for (var i = start; i < html.length; i++) {
+    var character = html.charAt(i);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') inString = true;
+    else if (character === '[') depth++;
+    else if (character === ']' && --depth === 0) {
+      end = i + 1;
+      break;
+    }
+  }
+  if (end === -1) throw new Error('Phish.net ratings data was incomplete');
+
+  var shows = JSON.parse(html.substring(start, end));
+  if (!Array.isArray(shows) || shows.length === 0) {
+    throw new Error('Phish.net ratings list was empty');
+  }
+
+  return shows.filter(function(show) {
+    return show &&
+      /^\d{4}-\d{2}-\d{2}$/.test(show.showDate) &&
+      typeof show.venue === 'string' &&
+      isFinite(Number(show.rating));
+  });
+};
+
+ControllerInternetArchive.prototype.rankedArtistCollection = function(artist, fallbacks) {
+  var self = this;
+  var featured = self.getFeaturedArtists().filter(function(entry) {
+    return entry.artist.toLowerCase() === artist.toLowerCase();
+  })[0];
+  if (featured) return featured.collection;
+
+  var collections = self.getCollections();
+  for (var i = 0; i < fallbacks.length; i++) {
+    if (collections.indexOf(fallbacks[i]) !== -1) return fallbacks[i];
+  }
+  return collections[0] || '';
+};
+
+ControllerInternetArchive.prototype.phishArchiveCollection = function() {
+  return this.rankedArtistCollection('Phish', ['taperssection', 'etree']);
+};
+
+ControllerInternetArchive.prototype.gratefulDeadArchiveCollection = function() {
+  return this.rankedArtistCollection('Grateful Dead', ['etree', 'GratefulDead', 'taperssection']);
+};
+
+ControllerInternetArchive.prototype.buildTopRatedQueries = function(shows, collection, artist) {
+  artist = artist || 'Phish';
+  var queries = [];
+  for (var i = 0; i < shows.length; i += 25) {
+    var dates = shows.slice(i, i + 25).map(function(show) {
+      return 'date:' + show.showDate + 'T00:00:00Z';
+    });
+    queries.push(
+      'collection:' + collection + ' AND creator:"' + artist.replace(/"/g, '\\"') +
+        '" AND (' + dates.join(' OR ') + ')');
+  }
+  return queries;
+};
+
+ControllerInternetArchive.prototype.fetchTopRatedArchiveDocs = function(shows, collection, artist) {
+  var self = this;
+  var queries = self.buildTopRatedQueries(shows, collection, artist);
+  var docs = [];
+  var nextQuery = 0;
+  var active = 0;
+  var completed = 0;
+  var failed = false;
+  var defer = libQ.defer();
+
+  function runNext() {
+    if (failed) return;
+    if (completed === queries.length) {
+      defer.resolve(docs);
+      return;
+    }
+    while (active < 3 && nextQuery < queries.length) {
+      (function(query) {
+        active++;
+        self.fetchAllSearchDocs(query, 'Top rated ' + artist + ' shows').then(function(results) {
+          docs = docs.concat(results);
+          active--;
+          completed++;
+          runNext();
+        }).fail(function(err) {
+          if (!failed) {
+            failed = true;
+            defer.reject(err);
+          }
+        });
+      }(queries[nextQuery++]));
+    }
+  }
+
+  runNext();
+  return defer.promise;
+};
+
+ControllerInternetArchive.prototype.renderTopRatedShows = function(ratings, docs, artist, collection, title) {
+  var self = this;
+  var docsByDate = {};
+  docs.forEach(function(doc) {
+    if (!self.creatorMatches(doc.creator, artist)) return;
+    var collections = Array.isArray(doc.collection) ? doc.collection : [doc.collection];
+    if (collections.indexOf(collection) === -1) return;
+    var date = self.isoDate(doc.date);
+    if (!date) return;
+    docsByDate[date] = docsByDate[date] || [];
+    docsByDate[date].push(doc);
+  });
+
+  var items = [];
+  ratings.forEach(function(rating, index) {
+    var date = rating.showDate;
+    var dateDocs = docsByDate[date];
+    if (!dateDocs || dateDocs.length === 0) return;
+
+    var row = {
+      date: date,
+      venue: rating.venue || '',
+      city: [rating.city, rating.state].filter(Boolean).join(', '),
+      recordingCount: 0,
+      identifiers: {}
+    };
+    dateDocs.forEach(function(doc) {
+      var identifier = doc.identifier || '';
+      if (!identifier || row.identifiers[identifier]) return;
+      row.identifiers[identifier] = true;
+      row.recordingCount++;
+      var location = self.showLocationOf(doc);
+      if (location.venue) {
+        row.venue = rating.city || rating.state ?
+          self.bestVenue(row.venue, location.venue) : location.venue;
+      }
+      if (location.city) {
+        row.city = rating.city || rating.state ?
+          self.bestVenue(row.city, location.city) : location.city;
+      }
+    });
+
+    items.push({
+      "service": self.serviceName,
+      "type": "item-no-menu",
+      "title": '#' + (index + 1) + ' • ' + self.showListTitle(row) +
+        ' • Rating ' + rating.ratingLabel,
+      "artist": artist,
+      "album": row.venue,
+      "icon": "fa fa-star",
+      "uri": self.colUri(collection) + '/show/' + self.iaEncode(artist) + '/' + date.replace(/-/g, ''),
+      "sortKey": ('000' + (index + 1)).slice(-3)
+    });
+  });
+
+  return self.discoveryResponse(title, items);
+};
+
+ControllerInternetArchive.prototype.listTopRatedPhishShows = function() {
+  var self = this;
+  var collection = self.phishArchiveCollection();
+  if (!collection) {
+    return libQ.resolve(self.discoveryResponse('Top Rated Phish Shows', []));
+  }
+
+  var cacheKey = 'top-rated-phish:' + collection;
+  var cached = self.getDiscoveryCache(cacheKey);
+  if (cached) return libQ.resolve(cached);
+
+  self.commandRouter.pushToastMessage('info',
+    self.getI18nString('PLUGIN_NAME'),
+    'Loading Phish.net top-rated shows...');
+
+  var defer = libQ.defer();
+  var reqCommand = iaCurl(phishRatingsUrl) + ';';
+  self.runQuery(reqCommand, defer, 'Phish.net ratings', function(html) {
+    var ratings = self.parsePhishRatings(html);
+    self.fetchTopRatedArchiveDocs(ratings, collection, 'Phish').then(function(docs) {
+      var response = self.renderTopRatedShows(
+        ratings, docs, 'Phish', collection, 'Top Rated Phish Shows (Phish.net order)');
+      self.setDiscoveryCache(cacheKey, response);
+      defer.resolve(response);
+    }).fail(function(err) {
+      defer.reject(err);
+    });
+  });
+  return defer.promise;
+};
+
+ControllerInternetArchive.prototype.listTopRatedGratefulDeadShows = function() {
+  var self = this;
+  var collection = self.gratefulDeadArchiveCollection();
+  if (!collection) {
+    return libQ.resolve(self.discoveryResponse('Top Rated Grateful Dead Shows', []));
+  }
+
+  var cacheKey = 'top-rated-grateful-dead:' + collection;
+  var cached = self.getDiscoveryCache(cacheKey);
+  if (cached) return libQ.resolve(cached);
+
+  var defer = libQ.defer();
+  self.fetchTopRatedArchiveDocs(TOP_RATED_GRATEFUL_DEAD, collection, 'Grateful Dead')
+    .then(function(docs) {
+      var response = self.renderTopRatedShows(
+        TOP_RATED_GRATEFUL_DEAD,
+        docs,
+        'Grateful Dead',
+        collection,
+        'Top 50 Grateful Dead Shows');
+      self.setDiscoveryCache(cacheKey, response);
+      defer.resolve(response);
+    }).fail(function(err) {
+      defer.reject(err);
+    });
+  return defer.promise;
+};
+
+ControllerInternetArchive.prototype.buildOnThisDayQueries = function(monthDay, collections, currentYear) {
+  var collectionQuery = collections.map(function(collection) {
+    return 'collection:' + collection;
+  }).join(' OR ');
+  var queries = [];
+  for (var firstYear = 1900; firstYear <= currentYear; firstYear += 10) {
+    var lastYear = Math.min(firstYear + 9, currentYear);
+    var dateQueries = [];
+    for (var year = firstYear; year <= lastYear; year++) {
+      dateQueries.push('date:' + year + '-' + monthDay + 'T00:00:00Z');
+    }
+    queries.push('(' + collectionQuery + ') AND (' + dateQueries.join(' OR ') + ')');
+  }
+  return queries;
+};
+
+ControllerInternetArchive.prototype.listOnThisDay = function() {
+  var self = this;
+  var now = new Date();
+  var monthDay = ('0' + (now.getMonth() + 1)).slice(-2) + '-' +
+    ('0' + now.getDate()).slice(-2);
+  var cacheKey = 'on-this-day:' + monthDay + ':' + self.getCollections().join(',');
+  var cached = self.getDiscoveryCache(cacheKey);
+  if (cached) return libQ.resolve(cached);
+
+  var collections = self.getCollections();
+  if (collections.length === 0) {
+    return libQ.resolve(self.discoveryResponse('On This Day', []));
+  }
+
+  self.commandRouter.pushToastMessage('info',
+    self.getI18nString('PLUGIN_NAME'),
+    'Finding shows played on ' + monthDay + ' across all years...');
+
+  var queries = self.buildOnThisDayQueries(monthDay, collections, now.getFullYear());
+  var defer = libQ.defer();
+  var allDocs = [];
+  var nextQuery = 0;
+  var active = 0;
+  var completed = 0;
+  var failed = false;
+
+  function runNext() {
+    if (failed) return;
+    if (completed === queries.length) {
+      var response = self.discoveryResponse(
+        'Shows played on ' + monthDay,
+        self.discoveryShowItems(allDocs));
+      self.setDiscoveryCache(cacheKey, response);
+      defer.resolve(response);
+      return;
+    }
+    while (active < 3 && nextQuery < queries.length) {
+      (function(query) {
+        active++;
+        self.fetchAllSearchDocs(query, 'On This Day search').then(function(docs) {
+          allDocs = allDocs.concat(docs);
+          active--;
+          completed++;
+          runNext();
+        }).fail(function(err) {
+          if (!failed) {
+            failed = true;
+            defer.reject(err);
+          }
+        });
+      }(queries[nextQuery++]));
+    }
+  }
+
+  runNext();
+  return defer.promise;
+};
+
+ControllerInternetArchive.prototype.listRegions = function(favoritesOnly) {
+  var self = this;
+  var items = US_REGIONS.map(function(region) {
+    return self.discoveryFolder(
+      region.name,
+      'fa fa-map-marker',
+      BASE_URI + (favoritesOnly ? '/favorite-region/' : '/region/') + region.key);
+  });
+  return libQ.resolve(self.discoveryResponse(
+    favoritesOnly ? 'Favorite Artists by Region' : 'United States Regions',
+    items));
+};
+
+ControllerInternetArchive.prototype.listRegionStates = function(curUri, favoritesOnly) {
+  var self = this;
+  var key = decodeURIComponent(curUri.split('/')[2]);
+  var region = US_REGIONS.filter(function(entry) { return entry.key === key; })[0];
+  if (!region) return libQ.resolve(self.discoveryResponse('States', []));
+
+  var items = region.states.map(function(state) {
+    return self.discoveryFolder(
+      US_STATE_NAMES[state],
+      'fa fa-map-marker',
+      BASE_URI + (favoritesOnly ? '/favorite-geo/' : '/geo/') + state);
+  });
+  return libQ.resolve(self.discoveryResponse(region.name, items));
+};
+
+ControllerInternetArchive.prototype.geoQuery = function(state) {
+  var collections = this.getCollections().map(function(collection) {
+    return 'collection:' + collection;
+  });
+  return '(' + collections.join(' OR ') + ') AND (coverage:' + state +
+    ' OR coverage:"' + US_STATE_NAMES[state] + '")';
+};
+
+ControllerInternetArchive.prototype.fetchGeoDocs = function(state) {
+  var self = this;
+  var collections = self.getCollections();
+  if (collections.length === 0) return libQ.resolve([]);
+  var cacheKey = 'geo:' + state + ':' + collections.join(',');
+  var cached = self.getDiscoveryCache(cacheKey);
+  if (cached) return libQ.resolve(cached);
+  return self.fetchAllSearchDocs(self.geoQuery(state), 'Regional shows').then(function(docs) {
+    self.setDiscoveryCache(cacheKey, docs);
+    return docs;
+  });
+};
+
+ControllerInternetArchive.prototype.coverageParts = function(coverage) {
+  if (!coverage) return [];
+  return String(coverage).split(',').map(function(part) { return part.trim(); }).filter(Boolean);
+};
+
+ControllerInternetArchive.prototype.coverageCity = function(coverage) {
+  var parts = this.coverageParts(coverage);
+  return parts.length ? parts[0] : 'Unknown location';
+};
+
+ControllerInternetArchive.prototype.coverageMatchesState = function(coverage, state) {
+  var parts = this.coverageParts(coverage);
+  var code = state.toLowerCase();
+  var name = US_STATE_NAMES[state].toLowerCase();
+  return parts.some(function(part) {
+    var value = part.toLowerCase().replace(/\.$/, '');
+    return value === code || value === name;
+  });
+};
+
+ControllerInternetArchive.prototype.isFeaturedArtistRecording = function(doc, featuredArtists) {
+  var self = this;
+  var collections = Array.isArray(doc.collection) ? doc.collection : [doc.collection];
+  featuredArtists = featuredArtists || self.getFeaturedArtists();
+  return featuredArtists.some(function(entry) {
+    return collections.indexOf(entry.collection) !== -1 &&
+      self.creatorMatches(doc.creator, entry.artist);
+  });
+};
+
+ControllerInternetArchive.prototype.listGeoLocation = function(curUri, favoritesOnly) {
+  var self = this;
+  var favoriteGeoPrefix = BASE_URI + '/favorite-geo/';
+  if (curUri.indexOf(favoriteGeoPrefix) === 0) {
+    favoritesOnly = true;
+    curUri = BASE_URI + '/geo/' + curUri.substring(favoriteGeoPrefix.length);
+  }
+  var geoPrefix = BASE_URI + (favoritesOnly ? '/favorite-geo/' : '/geo/');
+  var parts = curUri.split('/').slice(2);
+  var state = decodeURIComponent(parts[0] || '').toUpperCase();
+  if (!US_STATE_NAMES[state]) return libQ.resolve(self.discoveryResponse('Shows by Location', []));
+
+  return self.fetchGeoDocs(state).then(function(docs) {
+    docs = docs.filter(function(doc) {
+      return self.coverageMatchesState(doc.coverage, state);
+    });
+    if (favoritesOnly) {
+      var featuredArtists = self.getFeaturedArtists();
+      docs = docs.filter(function(doc) {
+        return self.isFeaturedArtistRecording(doc, featuredArtists);
+      });
+    }
+
+    if (parts.length === 1) {
+      var cities = {};
+      docs.forEach(function(doc) {
+        var city = self.coverageCity(doc.coverage);
+        cities[city.toLowerCase()] = city;
+      });
+      var cityItems = Object.keys(cities).map(function(key) {
+        var city = cities[key];
+        return self.discoveryFolder(
+          city,
+          'fa fa-map-marker',
+          geoPrefix + state + '/' + self.iaEncode(city));
+      });
+      cityItems.sort(function(a, b) { return a.title.localeCompare(b.title); });
+      return self.discoveryResponse(US_STATE_NAMES[state] + ' Cities', cityItems);
+    }
+
+    var cityName = decodeURIComponent(parts[1]);
+    docs = docs.filter(function(doc) {
+      return self.coverageCity(doc.coverage).toLowerCase() === cityName.toLowerCase();
+    });
+
+    if (parts.length === 2) {
+      var venues = {};
+      docs.forEach(function(doc) {
+        var venue = self.showLocationOf(doc).venue || 'Unknown venue';
+        venues[venue.toLowerCase()] = self.bestVenue(venues[venue.toLowerCase()], venue);
+      });
+      var venueItems = Object.keys(venues).map(function(key) {
+        var venue = venues[key];
+        return self.discoveryFolder(
+          venue,
+          'fa fa-music',
+          geoPrefix + state + '/' + self.iaEncode(cityName) + '/' + self.iaEncode(venue));
+      });
+      venueItems.sort(function(a, b) { return a.title.localeCompare(b.title); });
+      return self.discoveryResponse(cityName + ' Venues', venueItems);
+    }
+
+    var venueName = decodeURIComponent(parts[2] || '');
+    docs = docs.filter(function(doc) {
+      return (self.showLocationOf(doc).venue || 'Unknown venue').toLowerCase() === venueName.toLowerCase();
+    });
+
+    if (parts.length === 3) {
+      var artists = self.flattenCreators(docs.map(function(doc) { return doc.creator; }));
+      artists.sort(function(a, b) { return a.localeCompare(b); });
+      var artistItems = artists.map(function(artist) {
+        return self.discoveryFolder(
+          artist,
+          'fa fa-user',
+          geoPrefix + state + '/' + self.iaEncode(cityName) + '/' +
+            self.iaEncode(venueName) + '/artist/' + self.iaEncode(artist));
+      });
+      return self.discoveryResponse(venueName, artistItems.concat(self.discoveryShowItems(docs)));
+    }
+
+    if (parts.length === 5 && parts[3] === 'artist') {
+      var artistName = decodeURIComponent(parts[4]);
+      docs = docs.filter(function(doc) {
+        return self.creatorMatches(doc.creator, artistName);
+      });
+      return self.discoveryResponse(artistName, self.discoveryShowItems(docs));
+    }
+
+    return self.discoveryResponse(venueName, self.discoveryShowItems(docs));
+  });
+};
+
+ControllerInternetArchive.prototype.listLegendaryVenues = function() {
+  var self = this;
+  var items = LEGENDARY_VENUES.map(function(venue) {
+    return self.discoveryFolder(
+      venue.name,
+      'fa fa-star',
+      BASE_URI + '/venue/' + self.iaEncode(venue.name));
+  });
+  return libQ.resolve(self.discoveryResponse('Legendary Venues', items));
+};
+
+ControllerInternetArchive.prototype.normalizeVenue = function(venue) {
+  return String(venue || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+};
+
+ControllerInternetArchive.prototype.legendaryVenueMatches = function(doc, venue) {
+  var actual = this.normalizeVenue(this.showLocationOf(doc).venue);
+  if (!actual) return false;
+  return venue.terms.some(function(term) {
+    return actual.indexOf(this.normalizeVenue(term)) !== -1;
+  }, this);
+};
+
+ControllerInternetArchive.prototype.listLegendaryVenueShows = function(curUri) {
+  var self = this;
+  var venueName = decodeURIComponent(curUri.substring((BASE_URI + '/venue/').length));
+  var venue = LEGENDARY_VENUES.filter(function(entry) {
+    return entry.name.toLowerCase() === venueName.toLowerCase();
+  })[0];
+  if (!venue) return libQ.resolve(self.discoveryResponse('Legendary Venue', []));
+  if (self.getCollections().length === 0) {
+    return libQ.resolve(self.discoveryResponse(venue.name, []));
+  }
+
+  var cacheKey = 'venue:' + venue.name + ':' + self.getCollections().join(',');
+  var cached = self.getDiscoveryCache(cacheKey);
+  if (cached) return libQ.resolve(cached);
+
+  var collectionQuery = self.getCollections().map(function(collection) {
+    return 'collection:' + collection;
+  }).join(' OR ');
+  var venueQuery = venue.terms.map(function(term) {
+    return '(venue:"' + term + '" OR title:"' + term + '")';
+  }).join(' OR ');
+  var query = '(' + collectionQuery + ') AND (' + venueQuery + ')';
+
+  return self.fetchAllSearchDocs(query, 'Legendary venue search').then(function(docs) {
+    var response = self.discoveryResponse(
+      venue.name,
+      self.discoveryShowItems(docs.filter(function(doc) {
+        return self.legendaryVenueMatches(doc, venue);
+      })));
+    self.setDiscoveryCache(cacheKey, response);
+    return response;
+  });
+};
+
+ControllerInternetArchive.prototype.discoveryShowItems = function(docs) {
+  var self = this;
+  var collections = self.getCollections();
+  var grouped = {};
+  var rows = [];
+
+  docs.forEach(function(doc) {
+    var collectionValues = Array.isArray(doc.collection) ? doc.collection : [doc.collection];
+    var collection = collections.filter(function(configured) {
+      return collectionValues.indexOf(configured) !== -1;
+    })[0];
+    if (!collection) return;
+
+    var date = self.isoDate(doc.date);
+    var identifier = doc.identifier || '';
+    if (!date || !identifier) return;
+
+    self.flattenCreators(doc.creator).forEach(function(creator) {
+      var key = collection + '\n' + creator.toLowerCase() + '\n' + date;
+      var row = grouped[key];
+      if (!row) {
+        row = {
+          collection: collection,
+          creator: creator,
+          date: date,
+          venue: '',
+          city: '',
+          recordingCount: 0,
+          identifiers: {}
+        };
+        grouped[key] = row;
+        rows.push(row);
+      }
+      if (row.identifiers[identifier]) return;
+      row.identifiers[identifier] = true;
+      row.recordingCount++;
+      var location = self.showLocationOf(doc);
+      row.venue = self.bestVenue(row.venue, location.venue);
+      row.city = self.bestVenue(row.city, location.city);
+    });
+  });
+
+  rows.sort(function(a, b) {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    return a.creator.localeCompare(b.creator);
+  });
+
+  return rows.map(function(row) {
+    return {
+      "service": self.serviceName,
+      "type": "item-no-menu",
+      "title": self.showListTitle(row),
+      "artist": row.creator,
+      "album": row.venue || '',
+      "icon": "fa fa-music",
+      "uri": self.colUri(row.collection) + '/show/' +
+        self.iaEncode(row.creator) + '/' + row.date.replace(/-/g, ''),
+      "sortKey": row.date + '-' + row.creator.toLowerCase()
+    };
+  });
+};
 
 ControllerInternetArchive.prototype.getRecentlyPlayed = function() {
   var recentPlayed = this.config.get('recentPlayed', []);
@@ -857,18 +1711,21 @@ ControllerInternetArchive.prototype.listShows = function(col, curUri) {
       var isoDate = self.isoDate(docs[i].date);
       if (!isoDate) continue;
       var src = self.sourceOf(docs[i]);
+      var location = self.showLocationOf(docs[i]);
       if (seen[isoDate]) {
         var existing = seen[isoDate];
         if (src && existing.sources.indexOf(src) === -1) existing.sources.push(src);
-        existing.venue = self.bestVenue(existing.venue, self.venueOf(docs[i]));
-        if (!existing.city) existing.city = self.coverageOf(docs[i]);
+        existing.recordingCount++;
+        existing.venue = self.bestVenue(existing.venue, location.venue);
+        existing.city = self.bestVenue(existing.city, location.city);
         continue;
       }
       var show = {
         date: isoDate,
-        venue: self.venueOf(docs[i]),
-        city: self.coverageOf(docs[i]),
-        sources: src ? [src] : []
+        venue: location.venue,
+        city: location.city,
+        sources: src ? [src] : [],
+        recordingCount: 1
       };
       seen[isoDate] = show;
       shows.push(show);
@@ -955,13 +1812,14 @@ ControllerInternetArchive.prototype.listSources = function(col, curUri) {
     var venue = '';
     var city = '';
     for (var j = 0; j < docs.length; j++) {
-      venue = self.bestVenue(venue, self.venueOf(docs[j]));
-      if (!city) city = self.coverageOf(docs[j]);
+      var location = self.showLocationOf(docs[j]);
+      venue = self.bestVenue(venue, location.venue);
+      city = self.bestVenue(city, location.city);
       if (venue && city) break;
     }
     var showDate = self.formatDate(isoDate) +
       (venue ? '  •  ' + venue : '') +
-      (city ? ', ' + city : '');
+      (city ? ' (' + city + ')' : '');
     response.navigation.lists.push({
       "type": "title",
       "title": docs.length + " recordings of " + creator + " on " + self.formatDate(isoDate),
@@ -988,11 +1846,7 @@ ControllerInternetArchive.prototype.listSources = function(col, curUri) {
   return defer.promise;
 }
 
-// Level 5: Format menu for a recording ---------------------------------------
-// A recording often has FLAC + MP3 (+ Ogg). FLAC is lossless but the files are
-// large and stream slowly/unreliably from archive.org's datanodes; MP3 is
-// smaller and more reliable. Let the user choose. If only one format exists,
-// skip straight to its tracks.
+// Level 5: Select the preferred available format without an extra browse step.
 ControllerInternetArchive.prototype.listFormats = function(col, curUri) {
   var self = this;
   var defer = libQ.defer();
@@ -1024,48 +1878,16 @@ ControllerInternetArchive.prototype.listFormats = function(col, curUri) {
       return;
     }
 
-    // Only one format -> skip the menu and go straight to its tracks.
-    if (available.length === 1) {
-      self.getSourceTracks(col, identifier, true, available[0].key)
-        .then(function(list) {
-          defer.resolve({
-            "navigation": {
-              "lists": [list],
-              "prev": { "uri": self.getPrevUri() }
-            }
-          });
-        })
-        .fail(function(err) { defer.reject(err); });
-      return;
-    }
-
-    var response = {
-      "navigation": {
-        "lists": [{
-          "type": "title",
-          "title": self.getI18nString('PICK_FORMAT'),
-          "availableListViews": ["list"],
-          "items": []
-        }],
-        "prev": { "uri": self.getPrevUri() }
-      }
-    };
-
-    for (var i = 0; i < available.length; i++) {
-      var f = available[i];
-      var label = f.label +
-        (f.quality ? ' (' + f.quality + ')' : '') +
-        ' — ' + f.count + ' track' + (f.count === 1 ? '' : 's');
-      response.navigation.lists[0].items.push({
-        "service": self.serviceName,
-        "type": "folder",
-        "title": label,
-        "icon": "fa fa-file-audio-o",
-        "uri": self.colUri(col) + '/fmt/' + identifier + '/' + f.key
-      });
-    }
-
-    defer.resolve(response);
+    self.getSourceTracks(col, identifier, true, available[0].key)
+      .then(function(list) {
+        defer.resolve({
+          "navigation": {
+            "lists": [list],
+            "prev": { "uri": self.getPrevUri() }
+          }
+        });
+      })
+      .fail(function(err) { defer.reject(err); });
   }).fail(function(err) {
     defer.reject(err);
   });
@@ -1136,8 +1958,7 @@ ControllerInternetArchive.prototype.listSourceTracks = function(col, curUri) {
 
 // Fetch a recording's metadata and build its track list ----------------------
 // If `format` (flac|mp3|ogg) is given, only that format is used. Otherwise
-// prefer MP3, then Ogg, then original FLAC — used by search / whole-recording
-// explode, where FLAC from archive.org is large and often fails in MPD.
+// prefer original FLAC, then MP3, then Ogg Vorbis.
 ControllerInternetArchive.prototype.getSourceTracks = function(col, identifier, sendList, format) {
   var self = this;
   var defer = libQ.defer();
@@ -1155,8 +1976,9 @@ ControllerInternetArchive.prototype.getSourceTracks = function(col, identifier, 
     var files = resultJSON.files || [];
     var creator = self.primaryCreator(md.creator);
     var date = self.isoDate(md.date);
-    var venue = self.venueOf(md);
-    var city = md.coverage || '';
+    var location = self.showLocationOf(md);
+    var venue = location.venue;
+    var city = location.city;
     var showDate = date ? self.formatDate(date) : '';
 
     response.title = creator +
@@ -1166,7 +1988,7 @@ ControllerInternetArchive.prototype.getSourceTracks = function(col, identifier, 
 
     var albumLabel = showDate +
       (venue ? '  •  ' + venue : '') +
-      (city ? ', ' + city : '');
+      (city ? (venue ? ' (' : ' ') + city + (venue ? ')' : '') : '');
 
     // Find album art (first non-thumbnail image).
     var artFile = "";
@@ -1185,15 +2007,15 @@ ControllerInternetArchive.prototype.getSourceTracks = function(col, identifier, 
       var spec = FORMATS[format];
       tracks = self.extractTracksFromFiles(col, files, spec.regex, spec.sourceFilter, identifier, creator, albumLabel, artFile, sendList);
     } else {
-      // No format chosen (search / Play on a source): prefer MP3, then Ogg, then FLAC.
-      tracks = self.extractTracksFromFiles(col, files, /mp3/i, null, identifier, creator, albumLabel, artFile, sendList);
+      // No format chosen (search / Play on a source): prefer FLAC.
+      tracks = self.extractTracksFromFiles(col, files, /flac/i, 'original', identifier, creator, albumLabel, artFile, sendList);
       if (tracks.length === 0) {
-        self.logger.info("No MP3 found, trying Ogg Vorbis");
-        tracks = self.extractTracksFromFiles(col, files, /ogg/i, null, identifier, creator, albumLabel, artFile, sendList);
+        self.logger.info("No FLAC found, trying MP3");
+        tracks = self.extractTracksFromFiles(col, files, /mp3/i, null, identifier, creator, albumLabel, artFile, sendList);
       }
       if (tracks.length === 0) {
-        self.logger.info("No MP3 or Ogg Vorbis, trying FLAC");
-        tracks = self.extractTracksFromFiles(col, files, /flac/i, 'original', identifier, creator, albumLabel, artFile, sendList);
+        self.logger.info("No FLAC or MP3 found, trying Ogg Vorbis");
+        tracks = self.extractTracksFromFiles(col, files, /ogg/i, null, identifier, creator, albumLabel, artFile, sendList);
       }
     }
 
@@ -1264,12 +2086,13 @@ ControllerInternetArchive.prototype.getTrack = function(identifier, trackName) {
     var files = resultJSON.files || [];
     var creator = self.primaryCreator(md.creator);
     var date = self.isoDate(md.date);
-    var venue = self.venueOf(md);
-    var city = md.coverage || '';
+    var location = self.showLocationOf(md);
+    var venue = location.venue;
+    var city = location.city;
     var showDate = date ? self.formatDate(date) : '';
     var albumLabel = showDate +
       (venue ? '  •  ' + venue : '') +
-      (city ? ', ' + city : '');
+      (city ? (venue ? ' (' : ' ') + city + (venue ? ')' : '') : '');
 
     // Find album art
     var artFile = "";
@@ -1828,6 +2651,23 @@ ControllerInternetArchive.prototype.coverageOf = function(doc) {
   return this.descriptionValue(doc.description, /^(?:coverage|city)\s*:\s*(.*)$/i);
 };
 
+ControllerInternetArchive.prototype.showLocationOf = function(doc) {
+  var venue = this.venueOf(doc);
+  var city = this.coverageOf(doc);
+
+  if (venue && city && venue.toLowerCase().endsWith(', ' + city.toLowerCase())) {
+    venue = venue.substring(0, venue.length - city.length - 2).trim();
+  } else if (venue && !city) {
+    var match = venue.match(/^(.*?),\s*([^,]+),\s*([A-Za-z]{2})$/);
+    if (match) {
+      venue = match[1].trim();
+      city = match[2].trim() + ', ' + match[3].toUpperCase();
+    }
+  }
+
+  return { venue: venue, city: city };
+};
+
 ControllerInternetArchive.prototype.descriptionLines = function(description) {
   if (Array.isArray(description)) description = description.join('\n');
   if (typeof description !== 'string') return [];
@@ -1864,15 +2704,20 @@ ControllerInternetArchive.prototype.descriptionValue = function(description, lab
   return '';
 };
 
-// "Feb 3, 1995  •  Venue, City  •  SBD > DAT" — date always, then whatever else we have.
+// "Feb 3, 1995 • Venue (City, ST) [3 sources]" — taper details stay on source rows.
 ControllerInternetArchive.prototype.showListTitle = function(show) {
   var self = this;
   var parts = [self.formatDate(show.date)];
-  var place = (show.venue || '') + (show.city ? (show.venue ? ', ' : '') + show.city : '');
+  var place = show.venue || '';
+  if (show.city) place += (place ? ' (' : '') + show.city + (place ? ')' : '');
   if (place) parts.push(place);
-  if (show.sources && show.sources.length === 1) parts.push(show.sources[0]);
-  else if (show.sources && show.sources.length > 1) parts.push(show.sources.length + ' sources');
-  return parts.join('  •  ');
+  var recordingCount = show.recordingCount;
+  if (recordingCount === undefined) recordingCount = (show.sources || []).length;
+  var title = parts.join(' • ');
+  if (recordingCount > 0) {
+    title += ' [' + recordingCount + ' source' + (recordingCount === 1 ? '' : 's') + ']';
+  }
+  return title;
 };
 
 // Build a playable download URL, URL-encoding the identifier and filename.
