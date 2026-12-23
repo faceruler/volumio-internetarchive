@@ -36,7 +36,7 @@ var plugin = new Controller(fakeContext());
 var configValues = {};
 plugin.config = {
   get: function(k, d) {
-    if (k === 'collections') return 'aadamjacobs, etree';
+    if (k === 'collections') return 'aadamjacobs, etree, taperssection';
     if (k === 'resultsLimit') return 100;
     if (k === 'artistIndexThreshold') return 4000;
     return Object.prototype.hasOwnProperty.call(configValues, k) ? configValues[k] : d;
@@ -244,11 +244,14 @@ plugin.getSourceTracks('aadamjacobs', 'testid', false).then(function(items) {
   ].join('|'), 'prefetch expands a browse URI before adding it to MPD');
   return plugin.listCollections();
 }).then(function(resp) {
-  check(resp.navigation.lists.length === 2 &&
-    resp.navigation.lists[0].title === 'Recently Played',
-    'root shows recently played above collections');
-  check(resp.navigation.lists[0].items[0] &&
-    resp.navigation.lists[0].items[0].uri === 'internetarchive/c/etree/fmt/testid/mp3',
+  var recentList = resp.navigation.lists.filter(function(list) {
+    return list.title === 'Recently Played';
+  })[0];
+  var collectionsList = resp.navigation.lists[resp.navigation.lists.length - 1];
+  check(collectionsList.items[0].title === 'Phish' && recentList,
+    'root shows featured artists before collections and recently played');
+  check(recentList && recentList.items[0] &&
+    recentList.items[0].uri === 'internetarchive/c/etree/fmt/testid/mp3',
     'recent show opens its track list in the played format');
 }).then(function() {
   if (fails) {

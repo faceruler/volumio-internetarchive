@@ -14,10 +14,15 @@ volumio plugin install
 rm -rf /data/plugins/music_service/volumio-internetarchive
 
 
-open http://volumio.local/browse in your browser.
+open http://volumio.local/ in your browser.
 
-click the internet archive icon
+click the internet archive icon.  navigate through a few artists.  I usually look up phish, grateful dead, king gizzard and the lizard wizard.
 
 this is the volumio music plugin that I created in src/volumio-internetarchive
 
-this works for the most part
+this works for the most part, but it seems like it lacks features. 
+
+it seems to load slow when first displaying the alphabet.  
+would be nice to tag or set favorite a set of favorite artists, or shows.
+i prefer to always play flac.  if there's an mp3 I don't need to choose it.  less clicks.
+suggest some changes.  let me review your suggestions before you code the changes.

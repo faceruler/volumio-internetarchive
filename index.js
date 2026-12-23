@@ -22,6 +22,8 @@ var RECENTLY_PLAYED_LIMIT = 15;
 
 // Default set of collections seeded into config on first run.
 var DEFAULT_COLLECTIONS = 'aadamjacobs, pearljambootlegs, NYCTaper, taperssection, etree';
+var DEFAULT_FEATURED_ARTISTS =
+  'taperssection | Phish; etree | King Gizzard & The Lizard Wizard';
 
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -161,6 +163,7 @@ ControllerInternetArchive.prototype.getUIConfig = function() {
         uiconf.sections[0].content[0].value = self.config.get('collections', DEFAULT_COLLECTIONS);
         uiconf.sections[0].content[1].value = self.config.get('resultsLimit', 100);
         uiconf.sections[0].content[2].value = self.config.get('artistIndexThreshold', DEFAULT_INDEX_THRESHOLD);
+        uiconf.sections[0].content[3].value = self.config.get('featuredArtists', DEFAULT_FEATURED_ARTISTS);
         defer.resolve(uiconf);
       })
       .fail(function() {
@@ -189,6 +192,9 @@ ControllerInternetArchive.prototype.saveConfig = function(data) {
   }
   if (data.artistIndexThreshold) {
     self.config.set('artistIndexThreshold', data.artistIndexThreshold);
+  }
+  if (data.featuredArtists !== undefined) {
+    self.config.set('featuredArtists', data.featuredArtists);
   }
 
   self.commandRouter.pushToastMessage('success', 'Configuration', 'Settings saved successfully');
@@ -322,7 +328,6 @@ ControllerInternetArchive.prototype.listCollections = function() {
   var recentPlayed = self.getRecentlyPlayed();
   if (recentPlayed.length > 0) {
     response.navigation.lists.push({
-      "type": "title",
       "title": self.getI18nString('RECENTLY_PLAYED'),
       "availableListViews": ["list"],
       "items": recentPlayed.map(function(show) {
@@ -345,6 +350,11 @@ ControllerInternetArchive.prototype.listCollections = function() {
     "items": []
   };
   response.navigation.lists.push(collectionsList);
+
+  var featuredArtists = self.getFeaturedArtists();
+  featuredArtists.forEach(function(entry) {
+    collectionsList.items.push(self.artistFolder(entry.collection, entry.artist));
+  });
 
   if (collections.length === 0) {
     self.commandRouter.pushToastMessage('info',
@@ -380,6 +390,51 @@ ControllerInternetArchive.prototype.getRecentlyPlayed = function() {
   return recentPlayed.filter(function(show) {
     return show && typeof show.uri === 'string' && typeof show.title === 'string';
   });
+};
+
+ControllerInternetArchive.prototype.getFeaturedArtists = function() {
+  var self = this;
+  var raw = self.config.get('featuredArtists', DEFAULT_FEATURED_ARTISTS);
+  if (typeof raw !== 'string') {
+    self.logger.error('Featured artists configuration must be a string');
+    return [];
+  }
+
+  var configuredCollections = {};
+  self.getCollections().forEach(function(collection) {
+    configuredCollections[collection] = true;
+  });
+
+  var seen = {};
+  var artists = [];
+  raw.split(/[\r\n;]+/).forEach(function(line) {
+    var entry = line.trim();
+    if (!entry) return;
+
+    var separator = entry.indexOf('|');
+    if (separator === -1) {
+      self.logger.error('Ignoring invalid featured artist entry: ' + entry);
+      return;
+    }
+
+    var collection = entry.substring(0, separator).trim();
+    var artist = entry.substring(separator + 1).trim();
+    if (!collection || !artist) {
+      self.logger.error('Ignoring invalid featured artist entry: ' + entry);
+      return;
+    }
+    if (!configuredCollections[collection]) {
+      self.logger.error('Ignoring featured artist from unconfigured collection: ' + collection);
+      return;
+    }
+
+    var key = collection.toLowerCase() + '\n' + artist.toLowerCase();
+    if (seen[key]) return;
+    seen[key] = true;
+    artists.push({ collection: collection, artist: artist });
+  });
+
+  return artists;
 };
 
 ControllerInternetArchive.prototype.rememberPlayedTrack = function(sourceTrack, playableTrack) {
@@ -775,7 +830,7 @@ ControllerInternetArchive.prototype.listShows = function(col, curUri) {
     'q=collection%3A' + self.iaEncode(col) +
     '+AND+creator%3A' + self.iaEncode('"' + creator + '"') +
     '+AND+year%3A' + encodeURIComponent(year) +
-    '&fl=identifier,creator,date,venue,coverage,title,source' +
+    '&fl=identifier,creator,date,venue,coverage,title,source,lineage,description' +
     '&rows=' + resultsLimit +
     '&page=1' +
     '&output=json';
@@ -805,14 +860,14 @@ ControllerInternetArchive.prototype.listShows = function(col, curUri) {
       if (seen[isoDate]) {
         var existing = seen[isoDate];
         if (src && existing.sources.indexOf(src) === -1) existing.sources.push(src);
-        if (!existing.venue) existing.venue = self.venueOf(docs[i]);
-        if (!existing.city) existing.city = docs[i].coverage || '';
+        existing.venue = self.bestVenue(existing.venue, self.venueOf(docs[i]));
+        if (!existing.city) existing.city = self.coverageOf(docs[i]);
         continue;
       }
       var show = {
         date: isoDate,
         venue: self.venueOf(docs[i]),
-        city: docs[i].coverage || '',
+        city: self.coverageOf(docs[i]),
         sources: src ? [src] : []
       };
       seen[isoDate] = show;
@@ -872,7 +927,7 @@ ControllerInternetArchive.prototype.listSources = function(col, curUri) {
     'q=collection%3A' + self.iaEncode(col) +
     '+AND+creator%3A' + self.iaEncode('"' + creator + '"') +
     '+AND+date%3A' + encodeURIComponent(dateQ) +
-    '&fl=identifier,creator,source,date,venue,coverage,title' +
+    '&fl=identifier,creator,source,lineage,description,date,venue,coverage,title' +
     '&rows=10000' +
     '&page=1' +
     '&output=json';
@@ -897,8 +952,13 @@ ControllerInternetArchive.prototype.listSources = function(col, curUri) {
       return;
     }
 
-    var venue = self.venueOf(docs[0]);
-    var city = docs[0].coverage || '';
+    var venue = '';
+    var city = '';
+    for (var j = 0; j < docs.length; j++) {
+      venue = self.bestVenue(venue, self.venueOf(docs[j]));
+      if (!city) city = self.coverageOf(docs[j]);
+      if (venue && city) break;
+    }
     var showDate = self.formatDate(isoDate) +
       (venue ? '  •  ' + venue : '') +
       (city ? ', ' + city : '');
@@ -1691,12 +1751,42 @@ ControllerInternetArchive.prototype.iaEncode = function(value) {
   return encodeURIComponent(value).replace(/'/g, '%27');
 };
 
+ControllerInternetArchive.prototype.bestVenue = function(current, candidate) {
+  if (!candidate) return current || '';
+  if (!current) return candidate;
+
+  var currentParts = current.split(',').length;
+  var candidateParts = candidate.split(',').length;
+  if (candidateParts !== currentParts) {
+    return candidateParts > currentParts ? candidate : current;
+  }
+  return candidate.length > current.length ? candidate : current;
+};
+
 // Resolve a show's venue. Collections vary: etree/aadamjacobs populate the
 // `venue` field, while pearljambootlegs/taperssection leave it empty and embed
 // the venue in the title. Fall back to parsing the title in that case.
 ControllerInternetArchive.prototype.venueOf = function(doc) {
   if (!doc) return '';
   if (doc.venue && String(doc.venue).trim()) return String(doc.venue).trim();
+
+  var descriptionVenue = this.descriptionValue(doc.description, /^venue\s*:\s*(.*)$/i);
+  if (descriptionVenue) return descriptionVenue;
+
+  var lines = this.descriptionLines(doc.description);
+  var sectionStart = lines.findIndex(function(line) {
+    return /^(?:master|source|lineage|transfer|conversion|recording)\s*:/i.test(line);
+  });
+  if (sectionStart !== -1) {
+    var creator = Array.isArray(doc.creator) ? doc.creator[0] : doc.creator;
+    for (var i = sectionStart - 1; i >= 0; i--) {
+      var line = lines[i];
+      var startsWithCreator = creator && line.toLowerCase().indexOf(String(creator).toLowerCase()) === 0;
+      if (line.split(',').length >= 2 && !/\b(?:19|20)\d{2}\b/.test(line) && !startsWithCreator) {
+        return line;
+      }
+    }
+  }
 
   var title = doc.title || '';
   // "Artist Live at VENUE on 1995-10-28"
@@ -1711,7 +1801,66 @@ ControllerInternetArchive.prototype.venueOf = function(doc) {
 
 ControllerInternetArchive.prototype.sourceOf = function(doc) {
   if (!doc) return '';
-  if (doc.source && String(doc.source).trim()) return String(doc.source).trim();
+  var cleanSource = function(value) {
+    return String(value).replace(/\s+(?:recorded|taped|tracked|transferred|encoded|mastered)\s+by\s*:.*/i, '').trim();
+  };
+  if (doc.source && String(doc.source).trim()) return cleanSource(doc.source);
+
+  var source = this.descriptionValue(doc.description,
+    /^(?:source|recording source)\s*:\s*(.*)$/i);
+  if (source) return cleanSource(source);
+
+  source = this.descriptionValue(doc.description, /^master\s*:\s*(.*)$/i, true);
+  if (source) return cleanSource(source).replace(/\s+by\s+.+$/i, '').trim();
+
+  var lineage = doc.lineage && String(doc.lineage).trim();
+  if (lineage) return 'Lineage: ' + lineage;
+
+  lineage = this.descriptionValue(doc.description, /^(?:lineage|transfer)\s*:\s*(.*)$/i);
+  if (lineage) return 'Lineage: ' + lineage;
+
+  return '';
+};
+
+ControllerInternetArchive.prototype.coverageOf = function(doc) {
+  if (!doc) return '';
+  if (doc.coverage && String(doc.coverage).trim()) return String(doc.coverage).trim();
+  return this.descriptionValue(doc.description, /^(?:coverage|city)\s*:\s*(.*)$/i);
+};
+
+ControllerInternetArchive.prototype.descriptionLines = function(description) {
+  if (Array.isArray(description)) description = description.join('\n');
+  if (typeof description !== 'string') return [];
+
+  return description
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, '\n')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\u00a0|&nbsp;|&#160;/gi, '\n')
+    .replace(/&amp;/gi, '&')
+    .replace(/&gt;/gi, '>')
+    .replace(/&lt;/gi, '<')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/(^|[\s])(?=(?:recording source|source|master|lineage|transfer|conversion|recording|recorded by|taped by|tracked by|transferred by|encoded by|mastered by)\s*:)/gi, '\n')
+    .split(/\r?\n/)
+    .map(function(line) { return line.replace(/\s+/g, ' ').trim(); })
+    .filter(function(line) { return line.length > 0; });
+};
+
+ControllerInternetArchive.prototype.descriptionValue = function(description, labelPattern, useNextLine) {
+  var lines = this.descriptionLines(description);
+  for (var i = 0; i < lines.length; i++) {
+    var match = lines[i].match(labelPattern);
+    if (!match) continue;
+
+    var value = (match[1] || '').trim();
+    if (value) return value;
+    if (useNextLine && lines[i + 1] &&
+        !/^(?:by|recorded by|transferred by|source|venue|lineage|transfer|conversion)\b/i.test(lines[i + 1])) {
+      return lines[i + 1];
+    }
+  }
   return '';
 };
 

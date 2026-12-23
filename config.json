@@ -11,6 +11,10 @@
     "type": "number",
     "value": 4000
   },
+  "featuredArtists": {
+    "type": "string",
+    "value": "taperssection | Phish; etree | King Gizzard & The Lizard Wizard"
+  },
   "recentPlayed": {
     "type": "array",
     "value": []

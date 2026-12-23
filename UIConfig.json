@@ -18,7 +18,8 @@
         "data": [
           "collections",
           "resultsLimit",
-          "artistIndexThreshold"
+          "artistIndexThreshold",
+          "featuredArtists"
         ]
       },
       "content": [
@@ -45,6 +46,14 @@
           "label": "Artist Index Threshold",
           "doc": "Collections larger than this many items show an A–Z letter index before the artist list, instead of loading every artist at once (default: 4000)",
           "value": 4000
+        },
+        {
+          "id": "featuredArtists",
+          "element": "input",
+          "type": "text",
+          "label": "Featured Artists",
+          "doc": "Artists shown on the first Internet Archive page. Enter each as collection ID | creator name, separated by semicolons. The collection ID must be configured above.",
+          "value": "taperssection | Phish; etree | King Gizzard & The Lizard Wizard"
         }
       ]
     }
