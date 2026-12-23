@@ -129,7 +129,7 @@ Promise.resolve().then(function() {
   if (typeof plugin.fetchItemMetadata !== 'function') return;
   calls = [];
   return asP(plugin.getSourceTracks('aadamjacobs', 'testid', false)).then(function(items) {
-    check(items[0] && items[0].trackType === 'mp3', 'getSourceTracks still prefers MP3');
+    check(items[0] && items[0].trackType === 'mp3', 'getSourceTracks falls back to MP3 when FLAC is unavailable');
     check(items[0] && items[0].artist === 'Test Band',
       'array metadata.creator becomes a string artist (got ' + (items[0] && items[0].artist) + ')');
     check(calls.length === 1 && /--max-time 60/.test(calls[0].cmd),

@@ -10,5 +10,17 @@
   "artistIndexThreshold": {
     "type": "number",
     "value": 4000
+  },
+  "featuredArtists": {
+    "type": "string",
+    "value": "taperssection | Phish; etree | King Gizzard & The Lizard Wizard; etree | Grateful Dead; etree | Goose; etree | Billy Strings"
+  },
+  "homeState": {
+    "type": "string",
+    "value": ""
+  },
+  "recentPlayed": {
+    "type": "array",
+    "value": []
   }
 }
